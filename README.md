@@ -12,3 +12,4 @@ right i only created 1 lib
 | :--- | :--- | :--- | :--- |
 | [sbl_arena](sbl_arena.h)   | utility | my way to create "proper" arena allocator | 1 March 2026 |
 | [sbl_ringbuffer](sbl_ringbuffer.h)   | utility | another ring buffer things | 22 Dec 2026 |
+| [sb_matrix.h](sb_matrix.h)   | matrix/math | this actually my header for my other project, but i make it STB-style, thats why the naming is not sbl | 22 Dec 2026 |
