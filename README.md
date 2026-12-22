@@ -4,9 +4,7 @@
 
 If you're wondering, **SBL** stands for **Siput Biru Library**.
 <br>
-to create STB-style header refer to [https://github.com/nothings/stb/blob/master/docs/stb_howto.txt](https://github.com/nothings/stb/blob/master/docs/stb_howto.txt)
-
-right i only created 1 lib
+to create STB-style header im refer to [https://github.com/nothings/stb/blob/master/docs/stb_howto.txt](https://github.com/nothings/stb/blob/master/docs/stb_howto.txt)
 
 | Resource Type  | category | description | last updated |
 | :--- | :--- | :--- | :--- |
