@@ -5,6 +5,7 @@
  *
  * HISTORY
  *
+ * v0.2.0 2026-12-22 Matrix Utilities
  * v0.1.2 2026-12-22 separate implementation dependencies
  * v0.1.1 2026-12-22 capacity validation added + always enable assertion
  * v0.1.0 2026-12-22 first version
