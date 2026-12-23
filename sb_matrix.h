@@ -5,7 +5,11 @@
  *
  * HISTORY
  *
- * v0.2.0 2026-12-22 Matrix Utilities
+ * v0.2.1 2026-12-23 Public API: count, overlaps, validate,
+ *                     validate_elementwise, and index; unified sum and mean
+ *                     into sb_matrix_sum_mean with accumulator precision;
+ *                     fixed public inline linkage and private C++ identifiers.
+ * v0.2.0 2026-12-22 Matrix Utilities: fill, zero, copy, identity, hadamard, max, min, random(SplitMix64)
  * v0.1.2 2026-12-22 separate implementation dependencies
  * v0.1.1 2026-12-22 capacity validation added + always enable assertion
  * v0.1.0 2026-12-22 first version
@@ -97,11 +101,9 @@
  *   printf("Multiplication:\n");
  *   print_matrix(&out);
  *
- *   printf("\nSum: %.4Lf\n",
- *          (long double)sb_matrix_sum(&out));
- *
- *   printf("Mean: %.4Lf\n",
- *          (long double)sb_matrix_mean(&out));
+ *   sb_matrix_reduction result = sb_matrix_sum_mean(&out);
+ *   printf("\nSum: %.4Lf\n", (long double)result.sum);
+ *   printf("Mean: %.4Lf\n", (long double)result.mean);
  *
  *   sb_matrix_softmax(&out);
  *
@@ -234,6 +236,11 @@
 typedef SB_MATRIX_TYPE sb_matrix_scalar;
 typedef SB_MATRIX_ACCUM_TYPE sb_matrix_accum;
 
+typedef struct {
+  sb_matrix_accum sum;
+  sb_matrix_accum mean;
+} sb_matrix_reduction;
+
 /* Only use with actual arrays, not pointers. */
 #define SB_MATRIX_ARRAY_COUNT(array) (sizeof(array) / sizeof((array)[0]))
 
@@ -255,6 +262,16 @@ extern "C" {
 
 SB_MATRIX_API sb_matrix_scalar sb_matrix_get(const sb_matrix *m, size_t row, size_t col);
 
+SB_MATRIX_API int sb_matrix_overlaps(const sb_matrix *a, const sb_matrix *b);
+
+SB_MATRIX_API void sb_matrix_validate(const sb_matrix *m);
+
+SB_MATRIX_API void sb_matrix_validate_elementwise(const sb_matrix *a, const sb_matrix *b);
+
+SB_MATRIX_API size_t sb_matrix_count(const sb_matrix *m);
+
+SB_MATRIX_API size_t sb_matrix_index(const sb_matrix *m, size_t row, size_t col);
+
 SB_MATRIX_API void sb_matrix_set(sb_matrix *m, size_t row, size_t col, sb_matrix_scalar value);
 
 SB_MATRIX_API void sb_matrix_add(sb_matrix *a, const sb_matrix *b);
@@ -267,9 +284,7 @@ SB_MATRIX_API void sb_matrix_transpose(const sb_matrix *m, sb_matrix *out);
 
 SB_MATRIX_API void sb_matrix_scale(sb_matrix *m, sb_matrix_scalar scalar);
 
-SB_MATRIX_API sb_matrix_scalar sb_matrix_sum(const sb_matrix *m);
-
-SB_MATRIX_API sb_matrix_scalar sb_matrix_mean(const sb_matrix *m);
+SB_MATRIX_API sb_matrix_reduction sb_matrix_sum_mean(const sb_matrix *m);
 
 SB_MATRIX_API void sb_matrix_exp(sb_matrix *m);
 
@@ -353,11 +368,15 @@ SB_MATRIX_API void sb_matrix_random(sb_matrix *m, sb_matrix_scalar min, sb_matri
 #endif
 
 /* ========================================
- * Internal helpers
+ * helpers
  * ======================================== */
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Check the Matrix */
-static inline void sb_matrix__validate(const sb_matrix *m) {
+SB_MATRIX_API void sb_matrix_validate(const sb_matrix *m) {
   SB_MATRIX_ASSERT(m != NULL);
   SB_MATRIX_ASSERT(m->data != NULL);
 
@@ -375,17 +394,17 @@ static inline void sb_matrix__validate(const sb_matrix *m) {
 }
 
 /* Check and count elements */
-static inline size_t sb_matrix__count(const sb_matrix *m) {
-  sb_matrix__validate(m);
+SB_MATRIX_API size_t sb_matrix_count(const sb_matrix *m) {
+  sb_matrix_validate(m);
 
   return (m->rows * m->cols);
 }
 
 /* Check if two matrix overlaps */
-static inline int sb_matrix__overlaps(const sb_matrix *a, const sb_matrix *b) {
-  size_t a_bytes = sb_matrix__count(a) * sizeof(sb_matrix_scalar);
+SB_MATRIX_API int sb_matrix_overlaps(const sb_matrix *a, const sb_matrix *b) {
+  size_t a_bytes = sb_matrix_count(a) * sizeof(sb_matrix_scalar);
 
-  size_t b_bytes = sb_matrix__count(b) * sizeof(sb_matrix_scalar);
+  size_t b_bytes = sb_matrix_count(b) * sizeof(sb_matrix_scalar);
 
   uintptr_t a_start = (uintptr_t)a->data;
   uintptr_t b_start = (uintptr_t)b->data;
@@ -404,19 +423,19 @@ static inline int sb_matrix__overlaps(const sb_matrix *a, const sb_matrix *b) {
  * Exact aliasing is permitted.
  * Partial overlap is forbidden.
  */
-static inline void sb_matrix__validate_elementwise(const sb_matrix *a, const sb_matrix *b) {
-  sb_matrix__validate(a);
-  sb_matrix__validate(b);
+SB_MATRIX_API void sb_matrix_validate_elementwise(const sb_matrix *a, const sb_matrix *b) {
+  sb_matrix_validate(a);
+  sb_matrix_validate(b);
 
   SB_MATRIX_ASSERT(a->rows == b->rows);
   SB_MATRIX_ASSERT(a->cols == b->cols);
 
-  SB_MATRIX_ASSERT(a->data == b->data || !sb_matrix__overlaps(a, b));
+  SB_MATRIX_ASSERT(a->data == b->data || !sb_matrix_overlaps(a, b));
 }
 
 /* Check and calculate index */
-static inline size_t sb_matrix__index(const sb_matrix *m, size_t row, size_t col) {
-  sb_matrix__validate(m);
+SB_MATRIX_API size_t sb_matrix_index(const sb_matrix *m, size_t row, size_t col) {
+  sb_matrix_validate(m);
 
   SB_MATRIX_ASSERT(row < m->rows);
   SB_MATRIX_ASSERT(col < m->cols);
@@ -424,19 +443,7 @@ static inline size_t sb_matrix__index(const sb_matrix *m, size_t row, size_t col
   return row * m->cols + col;
 }
 
-static inline sb_matrix_accum sb_matrix__sum(const sb_matrix *m) {
-  size_t count = sb_matrix__count(m);
-
-  sb_matrix_accum sum = 0;
-
-  for (size_t i = 0; i < count; i++) {
-    sum += (sb_matrix_accum)m->data[i];
-  }
-
-  return sum;
-}
-
-static inline uint64_t sb_matrix__random_next(uint64_t *state) {
+static inline uint64_t sb_matrix_internal_random_next(uint64_t *state) {
   *state += UINT64_C(0x9e3779b97f4a7c15);
 
   uint64_t z = *state;
@@ -451,27 +458,23 @@ static inline uint64_t sb_matrix__random_next(uint64_t *state) {
 /* Convert the upper 53 random bits into a double in [0, 1).
  * 9007199254740992.0 is exactly 2^53.
  */
-static inline double sb_matrix__random_unit(uint64_t *state) {
-  uint64_t value = sb_matrix__random_next(state);
+static inline double sb_matrix_internal_random_unit(uint64_t *state) {
+  uint64_t value = sb_matrix_internal_random_next(state);
   return (double)(value >> 11) / 9007199254740992.0;
 }
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 /* ========================================
  * Element access
  * ======================================== */
 
 SB_MATRIX_API sb_matrix_scalar sb_matrix_get(const sb_matrix *m, size_t row, size_t col) {
-  size_t index = sb_matrix__index(m, row, col);
+  size_t index = sb_matrix_index(m, row, col);
 
   return m->data[index];
 }
 
 SB_MATRIX_API void sb_matrix_set(sb_matrix *m, size_t row, size_t col, sb_matrix_scalar value) {
-  size_t index = sb_matrix__index(m, row, col);
+  size_t index = sb_matrix_index(m, row, col);
 
   m->data[index] = value;
 }
@@ -481,7 +484,7 @@ SB_MATRIX_API void sb_matrix_set(sb_matrix *m, size_t row, size_t col, sb_matrix
  * ======================================== */
 
 SB_MATRIX_API void sb_matrix_add(sb_matrix *a, const sb_matrix *b) {
-  sb_matrix__validate_elementwise(a, b);
+  sb_matrix_validate_elementwise(a, b);
 
   size_t count = a->rows * a->cols;
 
@@ -491,7 +494,7 @@ SB_MATRIX_API void sb_matrix_add(sb_matrix *a, const sb_matrix *b) {
 }
 
 SB_MATRIX_API void sb_matrix_sub(sb_matrix *a, const sb_matrix *b) {
-  sb_matrix__validate_elementwise(a, b);
+  sb_matrix_validate_elementwise(a, b);
 
   size_t count = a->rows * a->cols;
 
@@ -507,16 +510,16 @@ SB_MATRIX_API void sb_matrix_sub(sb_matrix *a, const sb_matrix *b) {
  * ======================================== */
 
 SB_MATRIX_API void sb_matrix_mul(const sb_matrix *a, const sb_matrix *b, sb_matrix *out) {
-  sb_matrix__validate(a);
-  sb_matrix__validate(b);
-  sb_matrix__validate(out);
+  sb_matrix_validate(a);
+  sb_matrix_validate(b);
+  sb_matrix_validate(out);
 
   SB_MATRIX_ASSERT(a->cols == b->rows);
   SB_MATRIX_ASSERT(out->rows == a->rows);
   SB_MATRIX_ASSERT(out->cols == b->cols);
 
-  SB_MATRIX_ASSERT(!sb_matrix__overlaps(out, a));
-  SB_MATRIX_ASSERT(!sb_matrix__overlaps(out, b));
+  SB_MATRIX_ASSERT(!sb_matrix_overlaps(out, a));
+  SB_MATRIX_ASSERT(!sb_matrix_overlaps(out, b));
 
   for (size_t i = 0; i < a->rows; i++) {
     for (size_t j = 0; j < b->cols; j++) {
@@ -542,13 +545,13 @@ SB_MATRIX_API void sb_matrix_mul(const sb_matrix *a, const sb_matrix *b, sb_matr
  * ======================================== */
 
 SB_MATRIX_API void sb_matrix_transpose(const sb_matrix *m, sb_matrix *out) {
-  sb_matrix__validate(m);
-  sb_matrix__validate(out);
+  sb_matrix_validate(m);
+  sb_matrix_validate(out);
 
   SB_MATRIX_ASSERT(out->rows == m->cols);
   SB_MATRIX_ASSERT(out->cols == m->rows);
 
-  SB_MATRIX_ASSERT(!sb_matrix__overlaps(out, m));
+  SB_MATRIX_ASSERT(!sb_matrix_overlaps(out, m));
 
   for (size_t i = 0; i < m->rows; i++) {
     for (size_t j = 0; j < m->cols; j++) {
@@ -562,8 +565,8 @@ SB_MATRIX_API void sb_matrix_transpose(const sb_matrix *m, sb_matrix *out) {
  * ======================================== */
 
 SB_MATRIX_API void sb_matrix_scale(sb_matrix *m, sb_matrix_scalar scalar) {
-  /* the sb_matrix__count() will also do the validation */
-  size_t count = sb_matrix__count(m);
+  /* the sb_matrix_count() will also do the validation */
+  size_t count = sb_matrix_count(m);
 
   for (size_t i = 0; i < count; i++) {
     m->data[i] *= scalar;
@@ -574,14 +577,17 @@ SB_MATRIX_API void sb_matrix_scale(sb_matrix *m, sb_matrix_scalar scalar) {
  * Reduction operations
  * ======================================== */
 
-SB_MATRIX_API sb_matrix_scalar sb_matrix_sum(const sb_matrix *m) {
-  return (sb_matrix_scalar)sb_matrix__sum(m);
-}
+/* Compute both reductions in one pass over logical elements. */
+SB_MATRIX_API sb_matrix_reduction sb_matrix_sum_mean(const sb_matrix *m) {
+  size_t count = sb_matrix_count(m);
+  sb_matrix_reduction result = {0, 0};
 
-SB_MATRIX_API sb_matrix_scalar sb_matrix_mean(const sb_matrix *m) {
-  size_t count = sb_matrix__count(m);
-  sb_matrix_accum sum = sb_matrix__sum(m);
-  return (sb_matrix_scalar)(sum / (sb_matrix_accum)count);
+  for (size_t i = 0; i < count; i++) {
+    result.sum += (sb_matrix_accum)m->data[i];
+  }
+
+  result.mean = result.sum / (sb_matrix_accum)count;
+  return result;
 }
 
 /* ========================================
@@ -589,7 +595,7 @@ SB_MATRIX_API sb_matrix_scalar sb_matrix_mean(const sb_matrix *m) {
  * ======================================== */
 
 SB_MATRIX_API void sb_matrix_exp(sb_matrix *m) {
-  size_t count = sb_matrix__count(m);
+  size_t count = sb_matrix_count(m);
 
   for (size_t i = 0; i < count; i++) {
     m->data[i] = (sb_matrix_scalar)SB_MATRIX_EXP(m->data[i]);
@@ -605,7 +611,7 @@ SB_MATRIX_API void sb_matrix_exp(sb_matrix *m) {
 
 SB_MATRIX_API void sb_matrix_softmax(sb_matrix *m) {
 
-  sb_matrix__validate(m);
+  sb_matrix_validate(m);
 
   for (size_t i = 0; i < m->rows; i++) {
     sb_matrix_scalar *row = &m->data[i * m->cols];
@@ -645,7 +651,7 @@ SB_MATRIX_API void sb_matrix_softmax(sb_matrix *m) {
 
 /* just fill the matrix with the val  */
 SB_MATRIX_API void sb_matrix_fill(sb_matrix *m, sb_matrix_scalar val) {
-  size_t count = sb_matrix__count(m);
+  size_t count = sb_matrix_count(m);
 
   for (size_t i = 0; i < count; i++) {
     m->data[i] = val;
@@ -658,7 +664,7 @@ SB_MATRIX_API void sb_matrix_zero(sb_matrix *m) {
 }
 
 SB_MATRIX_API void sb_matrix_copy(const sb_matrix *src, sb_matrix *out) {
-  sb_matrix__validate_elementwise(src, out);
+  sb_matrix_validate_elementwise(src, out);
 
   size_t count = src->rows * src->cols;
 
@@ -668,7 +674,7 @@ SB_MATRIX_API void sb_matrix_copy(const sb_matrix *src, sb_matrix *out) {
 }
 
 SB_MATRIX_API void sb_matrix_hadamard(sb_matrix *a, const sb_matrix *b) {
-  sb_matrix__validate_elementwise(a, b);
+  sb_matrix_validate_elementwise(a, b);
 
   size_t count = a->rows * a->cols;
 
@@ -686,7 +692,7 @@ SB_MATRIX_API void sb_matrix_hadamard(sb_matrix *a, const sb_matrix *b) {
  * The input matrix is not modified.
  * ======================================== */
 SB_MATRIX_API sb_matrix_scalar sb_matrix_max(const sb_matrix *m) {
-  size_t count = sb_matrix__count(m);
+  size_t count = sb_matrix_count(m);
 
   sb_matrix_scalar max_val = m->data[0];
 
@@ -700,7 +706,7 @@ SB_MATRIX_API sb_matrix_scalar sb_matrix_max(const sb_matrix *m) {
 }
 
 SB_MATRIX_API sb_matrix_scalar sb_matrix_min(const sb_matrix *m) {
-  size_t count = sb_matrix__count(m);
+  size_t count = sb_matrix_count(m);
 
   sb_matrix_scalar min_val = m->data[0];
 
@@ -715,7 +721,7 @@ SB_MATRIX_API sb_matrix_scalar sb_matrix_min(const sb_matrix *m) {
 
 /* Identity */
 SB_MATRIX_API void sb_matrix_identity(sb_matrix *m) {
-  sb_matrix__validate(m);
+  sb_matrix_validate(m);
 
   SB_MATRIX_ASSERT(m->rows == m->cols);
 
@@ -744,7 +750,7 @@ SB_MATRIX_API void sb_matrix_identity(sb_matrix *m) {
  * ======================================== */
 
 SB_MATRIX_API void sb_matrix_random(sb_matrix *m, sb_matrix_scalar min, sb_matrix_scalar max, uint64_t *state) {
-  size_t count = sb_matrix__count(m);
+  size_t count = sb_matrix_count(m);
 
   SB_MATRIX_ASSERT(state != NULL);
   SB_MATRIX_ASSERT(SB_MATRIX_ISFINITE(min));
@@ -755,7 +761,7 @@ SB_MATRIX_API void sb_matrix_random(sb_matrix *m, sb_matrix_scalar min, sb_matri
   double upper = (double)max;
 
   for (size_t i = 0; i < count; i++) {
-    double u = sb_matrix__random_unit(state);
+    double u = sb_matrix_internal_random_unit(state);
 
     m->data[i] = (sb_matrix_scalar)((1.0 - u) * lower + u * upper);
   }
