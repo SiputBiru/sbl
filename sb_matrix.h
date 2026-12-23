@@ -182,8 +182,6 @@
  * PLAN
  * 0.1.x  Matrix Foundation
  * 0.2.x  Matrix Utilities: fill, zero, copy, identity, random, hadamard, max, min
- * 0.3.x  Activation functions: relu, sigmoid, tanh, gelu, silu + Mathematical dependencies
- * 0.4.x  Bias broadcasting: add_row, add_col, sum_cols, mean_rows, mean_cols
  *
  * Configuration:
  *   SB_MATRIX_TYPE
