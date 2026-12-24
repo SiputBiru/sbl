@@ -10,4 +10,5 @@ to create STB-style header im refer to [https://github.com/nothings/stb/blob/mas
 | :--- | :--- | :--- | :--- |
 | [sbl_arena](sbl_arena.h)   | utility | my way to create "proper" arena allocator | 1 March 2026 |
 | [sbl_ringbuffer](sbl_ringbuffer.h)   | utility | another ring buffer things | 22 Dec 2026 |
-| [sb_matrix.h](sb_matrix.h)   | matrix/math | this actually my library from my other project, but i make it STB-style, thats why the naming is not sbl | 22 Dec 2026 |
+| [sb_matrix.h](sb_matrix.h)   | matrix/math | A single-header matrix library adapted from one of my previous projects, retaining its original naming convention. | 22 Dec 2026 |
+| [sbl_void.h](sbl_void.h)   | File format | A single-header, allocation-free VOID file format reader for C99 and C++. | 24 Dec 2026 |
