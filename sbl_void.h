@@ -3,6 +3,10 @@
  *
  * HISTORY
  *
+ * v0.1.1 2026-12-25 Fixed first-vector union lifetime in C++.
+ *                   Static builds now use static inline by default.
+ *                   Custom precision now requires an explicit limit.
+ *
  * v0.1.0 2026-12-24 Initial release.
  *                   Support for partial and full compression modes.
  *                   Signed and fractional base-36 decoding.
@@ -24,7 +28,7 @@
  * to give the functions internal linkage. In this mode, each
  * translation unit using the functions needs its own implementation.
  *
- * EXAMPLE
+ * FULL COMPRESSION EXAMPLE
  *
  * ```C
  * #define SBL_VOID_IMPLEMENTATION
@@ -88,10 +92,13 @@
  * Format documentation:
  * https://www.ravogames.com.au/archive/documentation/file-types/void-file-type
  *
- * The library supports both partial (mode 0) and full (mode 1)
- * compression. In partial mode, the first vector contains three
- * raw string tokens. In full mode, all three vectors contain
- * decoded numerical components.
+ * Check record.mode before reading record.first:
+ *
+ *   SBLV_MODE_PARTIAL (0): read first.raw[0..2] for the three
+ *       borrowed string tokens.
+ *   SBLV_MODE_FULL (1): read first.numeric for the decoded vector.
+ *
+ * The second and third vectors are decoded numbers in both modes.
  *
  * The caller owns the input buffer. It must remain valid and
  * unchanged while the parser or any borrowed strings are in use.
@@ -101,9 +108,10 @@
  * guaranteed to be null-terminated and must not be passed directly
  * to functions expecting null-terminated strings.
  *
- * The parser treats whitespace as a field separator. Records are
- * parsed sequentially, without allocating memory or modifying the
- * input buffer.
+ * After the five header fields, the parser reads nine fields per
+ * record. Newlines are whitespace, not record boundaries: a record
+ * can span multiple lines, and a line can contain multiple records.
+ * Parsing does not allocate memory or modify the input buffer.
  *
  * sblv_parser_next returns SBLV_OK when a record is successfully
  * decoded, SBLV_EOF when no records remain, or an error code when
@@ -142,7 +150,7 @@
  *
  *   SBLVDEF
  *       Override the linkage specifier for public functions.
- *       Defaults to extern, or static when SBL_VOID_STATIC
+ *       Defaults to extern, or static inline when SBL_VOID_STATIC
  *       is defined.
  *
  * Implementation options:
@@ -151,11 +159,10 @@
  *       Maximum finite value representable by SBL_VOID_REAL.
  *       Used for numeric overflow detection.
  *
- *       Defaults to FLT_MAX, DBL_MAX, or LDBL_MAX based on
- *       the size of the configured floating-point type.
- *
- *       Override this macro if the inferred limit is incorrect
- *       for the selected type or target platform.
+ *       Defaults to DBL_MAX when the header selects double.
+ *       If you define SBL_VOID_REAL yourself, define its matching
+ *       limit in every translation unit that includes the
+ *       implementation. Declaration-only includes do not need it.
  *
  * CUSTOM PRECISION EXAMPLE
  *
@@ -197,11 +204,12 @@
 
 #ifndef SBL_VOID_REAL
 #define SBL_VOID_REAL double
+#define SBLV_INTERNAL_DEFAULT_REAL
 #endif
 
 #ifndef SBLVDEF
 #ifdef SBL_VOID_STATIC
-#define SBLVDEF static
+#define SBLVDEF static inline
 #else
 #define SBLVDEF extern
 #endif
@@ -247,8 +255,8 @@ typedef struct {
 typedef struct {
   sblv_mode mode;
   union {
-    sblv_string raw[3];
-    sblv_vec3 numeric;
+    sblv_string raw[3]; /* SBLV_MODE_PARTIAL */
+    sblv_vec3 numeric;  /* SBLV_MODE_FULL */
   } first;
   sblv_vec3 second, third;
 } sblv_record;
@@ -276,11 +284,14 @@ SBLVDEF const char *sblv_error_string(sblv_result result);
 #include <float.h>
 #include <string.h>
 
-/* Override for a nonstandard floating-point type. */
 #ifndef SBL_VOID_REAL_MAX
-#define SBL_VOID_REAL_MAX (sizeof(sblv_real) == sizeof(float) ? FLT_MAX : sizeof(sblv_real) == sizeof(double) ? DBL_MAX \
-                                                                                                              : LDBL_MAX)
+#ifdef SBLV_INTERNAL_DEFAULT_REAL
+#define SBL_VOID_REAL_MAX DBL_MAX
+#else
+#error "Define SBL_VOID_REAL_MAX when overriding SBL_VOID_REAL"
 #endif
+#endif
+
 static int sblv_internal_digit(char c) {
   const char *digits = "0123456789abcdefghijklmnopqrstuvwxyz";
   const char *p;
@@ -439,9 +450,11 @@ SBLVDEF sblv_result sblv_parser_next(sblv_parser *parser, sblv_record *record) {
     for (i = 0; i < 3; ++i)
       out.first.raw[i] = fields[i];
   } else if (out.mode == SBLV_MODE_FULL) {
-    r = sblv_internal_vec(fields, &out.first.numeric);
+    sblv_vec3 first;
+    r = sblv_internal_vec(fields, &first);
     if (r != SBLV_OK)
       return r;
+    out.first.numeric = first;
   } else
     return SBLV_ERROR_INVALID_MODE;
 
